@@ -1,6 +1,6 @@
 # jfmusic
 
-A Jellyfin music player for Windows 7 and later.
+A Jellyfin music player for Windows Vista and later (64-bit), with a 32-bit build for Windows XP SP3.
 
 ## Building
 
@@ -16,4 +16,12 @@ make check                    # list imports
 
 You can put `WINSYSROOT = /path/to/xwin-sdk` in a `config.mk` (git-ignored) instead of
 passing it each time. `make check` lists the exe's imports so you can confirm they all exist
-on Windows 7.
+on Vista.
+
+For the 32-bit XP build (`jfmusic-xp.exe`), download the x86 SDK too:
+
+```sh
+xwin --accept-license --arch x86 splat --use-winsysroot-style --preserve-ms-arch-notation --output xwin-sdk-x86
+make xp                       # or: make xp WINSYSROOT_X86=/path/to/xwin-sdk-x86
+make check-xp                 # list imports
+```

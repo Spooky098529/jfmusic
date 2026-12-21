@@ -1,5 +1,5 @@
 /*
- * jfmusic - a small Jellyfin music player for Windows 7 and later.
+ * jfmusic - a small Jellyfin music player for Windows XP and later.
  *
  * Main window: artists | albums on top, tracks below, transport controls at
  * the bottom. All network work happens on the worker thread (api.c) or the
@@ -30,7 +30,6 @@ static HWND g_hwnd, g_search, g_searchbtn, g_lvart, g_lvalb, g_lvtrk;
 static HWND g_bprev, g_bplay, g_bstop, g_bnext, g_seek, g_time, g_vol, g_vollbl, g_status;
 static HFONT g_font, g_bold;
 static int g_dpi = 96;
-static WCHAR g_ini[MAX_PATH];
 
 static EntList g_art, g_alb;
 static TrkList g_trk, g_q;          /* shown tracks / play queue */
@@ -137,55 +136,15 @@ static void tray_menu(void)
 /* Settings                                                            */
 /* ------------------------------------------------------------------ */
 
-static void ini_get(const WCHAR *sec, const WCHAR *key, char *out, int outsz)
-{
-    WCHAR w[1024];
-    GetPrivateProfileStringW(sec, key, L"", w, 1024, g_ini);
-    WideCharToMultiByte(CP_UTF8, 0, w, -1, out, outsz, NULL, NULL);
-    out[outsz - 1] = 0;
-}
-
-static void ini_set(const WCHAR *sec, const WCHAR *key, const char *val)
-{
-    WCHAR *w = u2w(val);
-    WritePrivateProfileStringW(sec, key, w, g_ini);
-    free(w);
-}
-
-static void ini_seti(const WCHAR *sec, const WCHAR *key, int v)
-{
-    char b[32];
-    snprintf(b, sizeof b, "%d", v);
-    ini_set(sec, key, b);
-}
-
-/* jfmusic.ini next to the exe (portable), or in %APPDATA%\jfmusic when the
-   exe's folder isn't writable (e.g. Program Files). */
-static void find_ini(void)
-{
-    GetModuleFileNameW(NULL, g_ini, MAX_PATH);
-    WCHAR *slash = wcsrchr(g_ini, L'\\');
-    if (slash) slash[1] = 0;
-    wcsncat(g_ini, L"jfmusic.ini", MAX_PATH - wcslen(g_ini) - 1);
-    HANDLE h = CreateFileW(g_ini, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
-                           NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-    if (h != INVALID_HANDLE_VALUE) { CloseHandle(h); return; }
-    WCHAR app[MAX_PATH];
-    if (!GetEnvironmentVariableW(L"APPDATA", app, MAX_PATH)) return;
-    _snwprintf(g_ini, MAX_PATH, L"%ls\\jfmusic", app);
-    CreateDirectoryW(g_ini, NULL);
-    wcsncat(g_ini, L"\\jfmusic.ini", MAX_PATH - wcslen(g_ini) - 1);
-}
-
 static void load_cfg(void)
 {
     Cfg c;
     memset(&c, 0, sizeof c);
-    ini_get(L"Server", L"Url", c.server, sizeof c.server);
-    ini_get(L"Server", L"Token", c.token, sizeof c.token);
-    ini_get(L"Server", L"UserId", c.userid, sizeof c.userid);
-    ini_get(L"Server", L"UserName", c.username, sizeof c.username);
-    ini_get(L"Server", L"DeviceId", c.deviceid, sizeof c.deviceid);
+    snprintf(c.server, sizeof c.server, "%s", set_get("Url"));
+    snprintf(c.token, sizeof c.token, "%s", set_get("Token"));
+    snprintf(c.userid, sizeof c.userid, "%s", set_get("UserId"));
+    snprintf(c.username, sizeof c.username, "%s", set_get("UserName"));
+    snprintf(c.deviceid, sizeof c.deviceid, "%s", set_get("DeviceId"));
     if (!c.deviceid[0]) {
         LARGE_INTEGER q;
         QueryPerformanceCounter(&q);
@@ -198,7 +157,8 @@ static void load_cfg(void)
             z ^= z >> 31;
             snprintf(c.deviceid + i * 16, 17, "%016llx", z);
         }
-        ini_set(L"Server", L"DeviceId", c.deviceid);
+        set_put("DeviceId", c.deviceid);
+        set_save();
     }
     WCHAR comp[MAX_COMPUTERNAME_LENGTH + 1];
     DWORD n = MAX_COMPUTERNAME_LENGTH + 1;
@@ -210,10 +170,11 @@ static void load_cfg(void)
 
 static void save_login(const Cfg *c)
 {
-    ini_set(L"Server", L"Url", c->server);
-    ini_set(L"Server", L"Token", c->token);
-    ini_set(L"Server", L"UserId", c->userid);
-    ini_set(L"Server", L"UserName", c->username);
+    set_put("Url", c->server);
+    set_put("Token", c->token);
+    set_put("UserId", c->userid);
+    set_put("UserName", c->username);
+    set_save();
 }
 
 /* ------------------------------------------------------------------ */
@@ -640,8 +601,9 @@ static void logout(void)
     c.userid[0] = 0;
     cfg_set(&c);
     clear_library();
-    ini_set(L"Server", L"Token", "");
-    ini_set(L"Server", L"UserId", "");
+    set_put("Token", "");
+    set_put("UserId", "");
+    set_save();
     status(1, L"Logged out");
     show_login();
 }
@@ -876,7 +838,8 @@ static void command(int id)
     case IDM_TRAY:
         g_min_to_tray = !g_min_to_tray;
         CheckMenuItem(GetMenu(g_hwnd), IDM_TRAY, g_min_to_tray ? MF_CHECKED : MF_UNCHECKED);
-        ini_seti(L"Window", L"MinimizeToTray", g_min_to_tray);
+        set_puti("MinimizeToTray", g_min_to_tray);
+        set_save();
         break;
     case IDM_ABOUT:
         MessageBoxW(g_hwnd, APP_NAME L" " TEXT(APP_VERSION) L"\n\nA small Jellyfin music player.\n"
@@ -893,14 +856,15 @@ static void save_window(void)
     wp.length = sizeof wp;
     if (!GetWindowPlacement(g_hwnd, &wp)) return;
     RECT *r = &wp.rcNormalPosition;
-    ini_seti(L"Window", L"X", r->left);
-    ini_seti(L"Window", L"Y", r->top);
-    ini_seti(L"Window", L"W", r->right - r->left);
-    ini_seti(L"Window", L"H", r->bottom - r->top);
+    set_puti("X", r->left);
+    set_puti("Y", r->top);
+    set_puti("W", r->right - r->left);
+    set_puti("H", r->bottom - r->top);
     /* Minimized (or in the tray) from maximized still counts as maximized. */
-    ini_seti(L"Window", L"Max", wp.showCmd == SW_SHOWMAXIMIZED ||
+    set_puti("Max", wp.showCmd == SW_SHOWMAXIMIZED ||
              (wp.showCmd != SW_SHOWNORMAL && (wp.flags & WPF_RESTORETOMAXIMIZED)));
-    ini_seti(L"Player", L"Volume", vol_pct());
+    set_puti("Volume", vol_pct());
+    set_save();
 }
 
 static void set_volume(void) { float v = vol_pct() / 100.0f; player_volume(v * v); }
@@ -911,7 +875,7 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     case WM_CREATE:
         g_hwnd = h;
         create_controls();
-        SendMessageW(g_vol, TBM_SETPOS, TRUE, GetPrivateProfileIntW(L"Player", L"Volume", 80, g_ini));
+        SendMessageW(g_vol, TBM_SETPOS, TRUE, set_geti("Volume", 80));
         SetTimer(h, TIMER_ID, 250, NULL);
         RegisterHotKey(h, HK_PLAY, 0, VK_MEDIA_PLAY_PAUSE);
         RegisterHotKey(h, HK_NEXT, 0, VK_MEDIA_NEXT_TRACK);
@@ -1012,7 +976,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
     g_bold = CreateFontIndirectW(&ncm.lfMessageFont);
 
     api_init();                 /* first: creates the lock cfg_set() uses */
-    find_ini();
+    int ini_gone = set_load();
     load_cfg();
     worker_start();
     char perr[256] = "";
@@ -1035,11 +999,11 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
     RegisterClassExW(&wc);
 
     g_taskbar_created = RegisterWindowMessageW(L"TaskbarCreated");
-    g_min_to_tray = GetPrivateProfileIntW(L"Window", L"MinimizeToTray", 1, g_ini) != 0;
-    int x = GetPrivateProfileIntW(L"Window", L"X", CW_USEDEFAULT, g_ini);
-    int y = GetPrivateProfileIntW(L"Window", L"Y", CW_USEDEFAULT, g_ini);
-    int w = GetPrivateProfileIntW(L"Window", L"W", S(960), g_ini);
-    int hh = GetPrivateProfileIntW(L"Window", L"H", S(640), g_ini);
+    g_min_to_tray = set_geti("MinimizeToTray", 1) != 0;
+    int x = set_geti("X", CW_USEDEFAULT);
+    int y = set_geti("Y", CW_USEDEFAULT);
+    int w = set_geti("W", S(960));
+    int hh = set_geti("H", S(640));
     HWND hwnd = CreateWindowExW(0, L"jfmusic", APP_NAME, WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
                                 x, y, w, hh, NULL, NULL, inst, NULL);
     if (!hwnd) return 1;
@@ -1050,11 +1014,15 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
         if (!MonitorFromRect(&r, MONITOR_DEFAULTTONULL))
             SetWindowPos(hwnd, NULL, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
     }
-    ShowWindow(hwnd, GetPrivateProfileIntW(L"Window", L"Max", 0, g_ini) ? SW_SHOWMAXIMIZED : show);
+    ShowWindow(hwnd, set_geti("Max", 0) ? SW_SHOWMAXIMIZED : show);
     UpdateWindow(hwnd);
     set_volume();
     status(0, L"Stopped");
     if (perr[0]) status_err(perr);
+    if (!ini_gone)
+        MessageBoxW(hwnd, L"Your settings are now kept encrypted, but the old jfmusic.ini could not be "
+                    L"removed. It may contain your login token, so please delete it.",
+                    APP_NAME, MB_OK | MB_ICONWARNING);
 
     Cfg c;
     cfg_get(&c);

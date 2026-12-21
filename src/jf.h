@@ -1,4 +1,4 @@
-/* Shared declarations for jfmusic, a small Jellyfin music player for Windows 7+. */
+/* Shared declarations for jfmusic, a small Jellyfin music player for Windows XP+. */
 #ifndef JF_H
 #define JF_H
 
@@ -8,6 +8,25 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#if _WIN32_WINNT < 0x0600
+/* The XP build (make xp): stand-ins for the Vista functions we use.
+   Every condition wait here is a loop that rechecks its state, so sleeping
+   briefly with the lock released does the job without real wakeups. */
+typedef int XpCond;
+#define CONDITION_VARIABLE XpCond
+#define InitializeConditionVariable(cv) ((void)(cv))
+#define WakeAllConditionVariable(cv) ((void)(cv))
+#define SleepConditionVariableCS(cv, cs, ms) xp_cond_sleep(cs, ms)
+static inline void xp_cond_sleep(CRITICAL_SECTION *cs, DWORD ms)
+{
+    LeaveCriticalSection(cs);
+    Sleep(ms < 10 ? ms : 10);
+    EnterCriticalSection(cs);
+}
+/* Wraps every 49.7 days; at worst one progress report is sent early. */
+#define GetTickCount64() ((ULONGLONG)GetTickCount())
+#endif
 
 #define APP_NAME    L"Jellyfin Music"
 #define APP_VERSION "0.1.0"
@@ -133,6 +152,17 @@ void worker_push(const Job *j);         /* copies j */
 /* Waits up to ms for queued jobs to finish, then stops the worker. */
 void worker_stop(DWORD ms);
 void result_free(Result *r);
+
+/* ---- settings.c (UI thread only) --------------------------------------- */
+
+/* Reads the settings. Returns 0 if an old plain-text ini was imported but
+   could not be deleted. */
+int set_load(void);
+int set_save(void);                     /* 0 on failure */
+const char *set_get(const char *key);   /* "" when unset */
+int set_geti(const char *key, int def);
+void set_put(const char *key, const char *val);     /* in memory; see set_save */
+void set_puti(const char *key, int val);
 
 /* ---- player.c ---------------------------------------------------------- */
 

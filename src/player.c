@@ -65,10 +65,8 @@ static void stream_cancel(Stream *st)
 /* Device                                                              */
 /* ------------------------------------------------------------------ */
 
-static void on_data(ma_device *d, void *out, const void *in, ma_uint32 frames)
+static void fill(float *o, ma_uint32 frames)
 {
-    (void)d; (void)in;
-    float *o = out;
     EnterCriticalSection(&g_fcs);
     ma_uint32 n = g_state == PS_PLAYING ? (frames < g_fcount ? frames : g_fcount) : 0;
     ma_uint32 first = n < g_fcap - g_frd ? n : g_fcap - g_frd;
@@ -80,6 +78,22 @@ static void on_data(ma_device *d, void *out, const void *in, ma_uint32 frames)
     LeaveCriticalSection(&g_fcs);
     if (n < frames) memset(o + (size_t)n * 2, 0, (size_t)(frames - n) * 2 * sizeof(float));
     if (n) SetEvent(g_space);
+}
+
+static void on_data(ma_device *d, void *out, const void *in, ma_uint32 frames)
+{
+    (void)in;
+    if (d->playback.format == ma_format_f32) { fill(out, frames); return; }
+    /* 16-bit device (XP build) */
+    float tmp[512 * 2];
+    ma_int16 *o = out;
+    while (frames) {
+        ma_uint32 n = frames < 512 ? frames : 512;
+        fill(tmp, n);
+        ma_pcm_f32_to_s16(o, tmp, (ma_uint64)n * 2, ma_dither_mode_none);
+        o += n * 2;
+        frames -= n;
+    }
 }
 
 /* Caller holds g_fcs. */
@@ -104,7 +118,11 @@ static int ensure_device(char *err, size_t errsz)
     if (g_dev_ok) return 1;
     if (!g_ctx_ok) { snprintf(err, errsz, "Audio system unavailable"); return 0; }
     ma_device_config dc = ma_device_config_init(ma_device_type_playback);
+#if _WIN32_WINNT < 0x0600
+    dc.playback.format = ma_format_s16; /* some XP drivers take float but play it distorted */
+#else
     dc.playback.format = ma_format_f32;
+#endif
     dc.playback.channels = 2;
     dc.sampleRate = 0;                  /* device's native rate */
     dc.dataCallback = on_data;

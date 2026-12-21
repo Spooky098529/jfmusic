@@ -1,7 +1,11 @@
 #include <windows.h>
 #include "resource.h"
 
+#ifdef JF_XP
+1 24 "app-xp.manifest"
+#else
 1 24 "app.manifest"
+#endif
 
 /* Jellyfin logo, CC BY-SA 4.0, see src/ICON-LICENSE.txt */
 IDI_APP ICON "app.ico"
