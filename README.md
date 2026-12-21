@@ -23,5 +23,5 @@ For the 32-bit XP build (`jfmusic-xp.exe`), download the x86 SDK too:
 ```sh
 xwin --accept-license --arch x86 splat --use-winsysroot-style --preserve-ms-arch-notation --output xwin-sdk-x86
 make xp                       # or: make xp WINSYSROOT_X86=/path/to/xwin-sdk-x86
-make check-xp                 # list imports
+make check-xp                 # check that XP has everything it imports
 ```

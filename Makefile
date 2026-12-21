@@ -78,7 +78,7 @@ check: jfmusic.exe
 	llvm-readobj --coff-imports jfmusic.exe | grep -E 'Name:|Symbol:'
 
 check-xp: jfmusic-xp.exe
-	llvm-readobj --coff-imports jfmusic-xp.exe | grep -E 'Name:|Symbol:'
+	tools/check-xp.sh jfmusic-xp.exe
 
 clean:
 	rm -rf build jfmusic.exe jfmusic.pdb jfmusic-xp.exe jfmusic-xp.pdb
