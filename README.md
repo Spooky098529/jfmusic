@@ -1,6 +1,6 @@
 # jfmusic
 
-A Jellyfin music player for Windows Vista and later (64-bit), with a 32-bit build for Windows XP SP3.
+A Jellyfin music player for Windows XP and later
 
 ## Building
 
