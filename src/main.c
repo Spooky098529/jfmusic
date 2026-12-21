@@ -32,9 +32,10 @@ static HFONT g_font, g_bold;
 static int g_dpi = 96;
 
 static EntList g_art, g_alb;
+static int *g_artrow, g_artrows;    /* shown artists: index into g_art, -1 = "All albums" */
 static TrkList g_trk, g_q;          /* shown tracks / play queue */
 static int g_qi = -1;               /* queue index of current track */
-static char g_trk_src[40];          /* album id the track list shows ("" = search) */
+static char g_trk_src[40];          /* album id the track list shows */
 static int g_trk_loading, g_play_on_load;
 
 static char g_cur_id[40];           /* item playing (or paused), "" if stopped */
@@ -389,9 +390,11 @@ static void on_timer(void)
 /* Library                                                             */
 /* ------------------------------------------------------------------ */
 
+static void filter_artists(void);
+
 static void clear_library(void)
 {
-    entlist_free(&g_art); set_count(g_lvart, 0);
+    entlist_free(&g_art); filter_artists();
     entlist_free(&g_alb); set_count(g_lvalb, 0);
     trklist_free(&g_trk); set_count(g_lvtrk, 0);
 }
@@ -402,13 +405,57 @@ static void load_artists(void)
     push(JOB_ARTISTS, NULL);
 }
 
-static void select_artist(int i)
+/* Lower case with accents removed, so "bjork" finds "Björk". */
+static void fold(WCHAR *out, int n, const WCHAR *s)
 {
-    if (i < 0 || i > g_art.n) return;
+    int k = 0;
+    if (!FoldStringW(MAP_COMPOSITE, s ? s : L"", -1, out, n)) { wcsncpy(out, s ? s : L"", n); }
+    out[n - 1] = 0;
+    for (int i = 0; out[i]; i++) if (out[i] < 0x300 || out[i] > 0x36F) out[k++] = out[i];
+    out[k] = 0;
+    CharLowerW(out);
+}
+
+/* Shows the artists whose name contains the search text. */
+static void filter_artists(void)
+{
+    WCHAR w[256], want[512], name[512];
+    GetWindowTextW(g_search, w, 256);
+    fold(want, 512, w);
+    free(g_artrow);
+    g_artrow = malloc((g_art.n + 1) * sizeof *g_artrow);
+    g_artrows = 0;
+    if (g_artrow && g_art.n) {
+        if (!want[0]) g_artrow[g_artrows++] = -1;
+        for (int i = 0; i < g_art.n; i++) {
+            if (want[0]) {
+                fold(name, 512, g_art.v[i].name);
+                if (!wcsstr(name, want)) continue;
+            }
+            g_artrow[g_artrows++] = i;
+        }
+    }
+    set_count(g_lvart, g_artrows);
+    if (want[0]) status(1, g_artrows == 1 ? L"%d artist found" : L"%d artists found", g_artrows);
+    else if (g_art.n) status(1, L"%d artists", g_art.n);
+}
+
+/* Enter or the Search button: open the first match. */
+static void do_search(void)
+{
+    filter_artists();
+    if (g_artrows && g_artrow[0] >= 0)
+        ListView_SetItemState(g_lvart, 0, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
+}
+
+static void select_artist(int row)
+{
+    if (row < 0 || row >= g_artrows) return;
+    int i = g_artrow[row];
     entlist_free(&g_alb);
     set_count(g_lvalb, 0);
     status(1, L"Loading albums...");
-    push(JOB_ALBUMS, i == 0 ? "" : g_art.v[i - 1].id);
+    push(JOB_ALBUMS, i < 0 ? "" : g_art.v[i].id);
 }
 
 static void select_album(int i)
@@ -421,29 +468,13 @@ static void select_album(int i)
     push(JOB_TRACKS, g_alb.v[i].id);
 }
 
-static void do_search(void)
-{
-    WCHAR w[256];
-    GetWindowTextW(g_search, w, 256);
-    if (!w[0]) return;
-    char *u = w2u(w);
-    if (!u) return;
-    ListView_SetItemState(g_lvalb, -1, 0, LVIS_SELECTED);
-    g_trk_src[0] = 0;
-    g_trk_loading = 1;
-    g_play_on_load = 0;
-    status(1, L"Searching...");
-    push(JOB_SEARCH, u);
-    free(u);
-}
-
 static void show_login(void);
 
 static void on_result(Result *r)
 {
     if (!r->ok && r->type != JOB_REPORT && r->type != JOB_LOGOUT) {
         if (r->gen == g_latest_gen[r->type]) {
-            if (r->type == JOB_TRACKS || r->type == JOB_SEARCH) g_trk_loading = 0;
+            if (r->type == JOB_TRACKS) g_trk_loading = 0;
             status_err(r->err);
             if ((r->status == 401 || r->status == 403) && !g_logging_in)
                 PostMessageW(g_hwnd, WM_COMMAND, IDM_LOGIN, 0);
@@ -456,8 +487,8 @@ static void on_result(Result *r)
     case JOB_ARTISTS:
         entlist_free(&g_art);
         g_art = r->ents; r->ents.v = NULL; r->ents.n = 0;
-        set_count(g_lvart, g_art.n + 1);    /* row 0 is "All albums" */
-        status(1, L"%d artists", g_art.n);
+        filter_artists();
+        if (!g_art.n) status(1, L"No artists");
         break;
     case JOB_ALBUMS:
         entlist_free(&g_alb);
@@ -466,13 +497,12 @@ static void on_result(Result *r)
         status(1, L"%d albums", g_alb.n);
         break;
     case JOB_TRACKS:
-    case JOB_SEARCH:
         trklist_free(&g_trk);
         g_trk = r->trks; r->trks.v = NULL; r->trks.n = 0;
         g_trk_loading = 0;
         set_count(g_lvtrk, g_trk.n);
-        status(1, r->type == JOB_SEARCH ? L"%d tracks found" : L"%d tracks", g_trk.n);
-        if (g_play_on_load && r->type == JOB_TRACKS) play_list_from(0);
+        status(1, L"%d tracks", g_trk.n);
+        if (g_play_on_load) play_list_from(0);
         g_play_on_load = 0;
         break;
     }
@@ -646,7 +676,7 @@ static void create_controls(void)
     g_search = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP |
                                ES_AUTOHSCROLL, 0, 0, 10, 10, g_hwnd, (HMENU)ID_SEARCH, g_inst, NULL);
     SendMessageW(g_search, WM_SETFONT, (WPARAM)g_font, FALSE);
-    SendMessageW(g_search, EM_SETCUEBANNER, TRUE, (LPARAM)L"Search tracks");
+    SendMessageW(g_search, EM_SETCUEBANNER, TRUE, (LPARAM)L"Search artists");
     g_searchbtn = make(L"BUTTON", L"Search", WS_TABSTOP | BS_PUSHBUTTON, ID_SEARCHBTN);
 
     g_lvart = make_lv(ID_ARTISTS, 0);
@@ -708,13 +738,14 @@ static void layout(void)
     int pad = S(6), bh = S(24), W = rc.right, H = rc.bottom - sh;
     HDWP dw = BeginDeferWindowPos(16);
 #define MV(h, x, y, w, hh) dw = DeferWindowPos(dw, h, NULL, x, y, (w) < 0 ? 0 : (w), (hh) < 0 ? 0 : (hh), SWP_NOZORDER | SWP_NOACTIVATE)
-    MV(g_search, pad, pad, S(260), bh);
-    MV(g_searchbtn, pad * 2 + S(260), pad, S(70), bh);
+    int aw = (W - pad * 3) * 35 / 100;         /* artists column: search row and list */
+    int sbw = S(70);
+    MV(g_search, pad, pad, aw - pad - sbw, bh);
+    MV(g_searchbtn, pad + aw - sbw, pad, sbw, bh);
 
     int ty = H - pad - bh;                     /* transport row */
     int top = pad * 2 + bh, bottom = ty - pad;
     int mid = top + (bottom - top) * 2 / 5;
-    int aw = (W - pad * 3) * 35 / 100;
     MV(g_lvart, pad, top, aw, mid - top);
     MV(g_lvalb, pad * 2 + aw, top, W - pad * 3 - aw, mid - top);
     MV(g_lvtrk, pad, mid + pad, W - pad * 2, bottom - mid - pad);
@@ -745,8 +776,7 @@ static void dispinfo(NMLVDISPINFOW *di)
     const WCHAR *s = L"";
     int i = it->iItem, col = it->iSubItem;
     if (di->hdr.hwndFrom == g_lvart) {
-        if (i == 0) s = L"(All albums)";
-        else if (i - 1 < g_art.n) s = g_art.v[i - 1].name;
+        if (i < g_artrows) s = g_artrow[i] < 0 ? L"(All albums)" : g_art.v[g_artrow[i]].name;
     } else if (di->hdr.hwndFrom == g_lvalb && i < g_alb.n) {
         Ent *e = &g_alb.v[i];
         if (col == 0) s = e->name;
@@ -900,6 +930,10 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     case WM_NOTIFY:
         return on_notify((NMHDR *)lp);
     case WM_COMMAND:
+        if (LOWORD(wp) == ID_SEARCH) {
+            if (HIWORD(wp) == EN_CHANGE) filter_artists();
+            return 0;
+        }
         command(LOWORD(wp));
         return 0;
     case WM_HSCROLL:

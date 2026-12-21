@@ -366,7 +366,7 @@ static void do_list(const Job *j, Result *r)
 {
     Cfg c;
     cfg_get(&c);
-    char path[1500], q[800];
+    char path[1500];
     switch (j->type) {
     case JOB_ARTISTS:
         fmt(path, sizeof path, "/Artists/AlbumArtists?userId=%s&SortBy=SortName" LIST_OPTS, c.userid);
@@ -379,14 +379,9 @@ static void do_list(const Job *j, Result *r)
             fmt(path, sizeof path, "/Items?userId=%s&IncludeItemTypes=MusicAlbum&Recursive=true"
                 "&SortBy=SortName" LIST_OPTS, c.userid);
         break;
-    case JOB_TRACKS:
+    default: /* JOB_TRACKS */
         fmt(path, sizeof path, "/Items?userId=%s&ParentId=%s&IncludeItemTypes=Audio&Recursive=true"
             "&SortBy=ParentIndexNumber,IndexNumber,SortName" LIST_OPTS, c.userid, j->a);
-        break;
-    default: /* JOB_SEARCH */
-        urlenc(q, sizeof q, j->a);
-        fmt(path, sizeof path, "/Items?userId=%s&searchTerm=%s&IncludeItemTypes=Audio"
-            "&Recursive=true&Limit=500" LIST_OPTS, c.userid, q);
         break;
     }
     J *root = get_json(&c, path, r);
@@ -467,7 +462,7 @@ static DWORD WINAPI worker(LPVOID arg)
             WaitForSingleObject(g_qev, INFINITE);
             continue;
         }
-        int stale = (j->type == JOB_ALBUMS || j->type == JOB_TRACKS || j->type == JOB_SEARCH ||
+        int stale = (j->type == JOB_ALBUMS || j->type == JOB_TRACKS ||
                      j->type == JOB_ARTISTS) && j->gen != g_latest_gen[j->type];
         if (!stale) {
             Result *r = calloc(1, sizeof *r);

@@ -28,7 +28,7 @@ BEGIN
         MENUITEM "&Next track", IDM_NEXT
         MENUITEM "P&revious track", IDM_PREV
         MENUITEM SEPARATOR
-        MENUITEM "&Find...\tCtrl+F", IDM_FIND
+        MENUITEM "&Find artist...\tCtrl+F", IDM_FIND
     END
     POPUP "&Help"
     BEGIN

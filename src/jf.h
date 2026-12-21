@@ -117,7 +117,7 @@ void trk_copy(Trk *dst, const Trk *src);
 /* ---- worker (api.c) ---------------------------------------------------- */
 
 enum {
-    JOB_LOGIN = 1, JOB_ARTISTS, JOB_ALBUMS, JOB_TRACKS, JOB_SEARCH,
+    JOB_LOGIN = 1, JOB_ARTISTS, JOB_ALBUMS, JOB_TRACKS,
     JOB_REPORT, JOB_LOGOUT, JOB_COUNT
 };
 enum { REP_START, REP_PROGRESS, REP_STOP };
