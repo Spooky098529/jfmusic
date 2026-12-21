@@ -1,7 +1,7 @@
 name: Build
 
-# Builds jfmusic.exe (64-bit) and jfmusic-xp.exe (32-bit XP). Pushing a v* tag
-# also publishes both as a release, with the tag's message as its notes.
+# Builds jfmusic.exe (64-bit), jfmusic-xp.exe (32-bit XP) and jfmusic-xp-sse.exe
+# (XP without SSE2). Pushing a v* tag also publishes them as a release, with the tag's message as its notes.
 on:
   push:
     branches: [main]
@@ -23,6 +23,7 @@ jobs:
         include:
           - { arch: x86_64, exe: jfmusic.exe, target: jfmusic.exe, check: check }
           - { arch: x86, exe: jfmusic-xp.exe, target: xp, check: check-xp }
+          - { arch: x86, exe: jfmusic-xp-sse.exe, target: xp-sse, check: check-xp-sse }
     env:
       WINSYSROOT: ${{ github.workspace }}/xwin-sdk
       WINSYSROOT_X86: ${{ github.workspace }}/xwin-sdk

@@ -29,7 +29,7 @@ static inline void xp_cond_sleep(CRITICAL_SECTION *cs, DWORD ms)
 #endif
 
 #define APP_NAME    L"Jellyfin Music"
-#define APP_VERSION "0.2.0"
+#define APP_VERSION "0.2.1"
 #define CLIENT_NAME "jfmusic"
 #define TICKS_PER_SEC 10000000LL
 

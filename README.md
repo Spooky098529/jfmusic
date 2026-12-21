@@ -25,3 +25,6 @@ xwin --accept-license --arch x86 splat --use-winsysroot-style --preserve-ms-arch
 make xp                       # or: make xp WINSYSROOT_X86=/path/to/xwin-sdk-x86
 make check-xp                 # check that XP has everything it imports
 ```
+
+That one needs a CPU with SSE2. For a Pentium III or Athlon XP, `make xp-sse` builds
+`jfmusic-xp-sse.exe`, which only needs SSE.

@@ -1,6 +1,7 @@
 # Cross-compiles jfmusic.exe (64-bit, Windows Vista+) and, with `make xp`,
 # jfmusic-xp.exe (32-bit, Windows XP SP3+) on Linux with clang + lld-link, using
-# the MSVC CRT and Windows SDK downloaded by xwin (see README).
+# the MSVC CRT and Windows SDK downloaded by xwin (see README). `make xp-sse`
+# builds jfmusic-xp-sse.exe, for XP on CPUs without SSE2.
 #
 # The CRT is linked statically (/MT) because Vista and 7 have no Universal CRT,
 # and the PE is marked subsystem 6.00 (Vista). `make check` lists the imports so
@@ -65,8 +66,24 @@ build/xp/ma_impl.o: src/ma_impl.c src/ma_cfg.h vendor/miniaudio.h | build/xp
 build/xp/app.res: src/app.rc src/resource.h src/app-xp.manifest src/app.ico | build/xp
 	$(RC) /nologo /D JF_XP /I src /I "$(XPSDKINC)/um" /I "$(XPSDKINC)/shared" /FO $@ src/app.rc
 
-build build/xp:
+build build/xp build/xp-sse:
 	mkdir -p $@
+
+# ---- 32-bit XP build for CPUs without SSE2 (Pentium III, Athlon XP) ----
+# The same, but compiled for plain SSE and with src/xp-sse.c.
+SSECFLAGS = $(XPCFLAGS) -march=pentium3 -DMA_NO_SSE2 -DMA_NO_AVX2
+SSEOBJS   = $(patsubst build/xp/%.o,build/xp-sse/%.o,$(XPOBJS)) build/xp-sse/xp-sse.o
+
+xp-sse: jfmusic-xp-sse.exe
+
+jfmusic-xp-sse.exe: sdkcheck-xp $(SSEOBJS)
+	$(CC) $(XPLDFLAGS) -o $@ $(SSEOBJS) $(LIBS)
+
+build/xp-sse/%.o: src/%.c src/jf.h src/ma_cfg.h | build/xp-sse
+	$(CC) $(SSECFLAGS) -c -o $@ $<
+
+build/xp-sse/ma_impl.o: src/ma_impl.c src/ma_cfg.h vendor/miniaudio.h | build/xp-sse
+	$(CC) $(SSECFLAGS) -w -c -o $@ $<
 
 sdkcheck-xp:
 	@test -d "$(WINSYSROOT_X86)/VC" || { echo "WINSYSROOT_X86=$(WINSYSROOT_X86) is not an xwin splat (see README)"; exit 1; }
@@ -80,7 +97,10 @@ check: jfmusic.exe
 check-xp: jfmusic-xp.exe
 	tools/check-xp.sh jfmusic-xp.exe
 
-clean:
-	rm -rf build jfmusic.exe jfmusic.pdb jfmusic-xp.exe jfmusic-xp.pdb
+check-xp-sse: jfmusic-xp-sse.exe
+	tools/check-xp.sh jfmusic-xp-sse.exe
 
-.PHONY: xp check check-xp clean sdkcheck sdkcheck-xp
+clean:
+	rm -rf build jfmusic.exe jfmusic.pdb jfmusic-xp.exe jfmusic-xp.pdb jfmusic-xp-sse.exe jfmusic-xp-sse.pdb
+
+.PHONY: xp xp-sse check check-xp check-xp-sse clean sdkcheck sdkcheck-xp
