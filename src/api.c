@@ -2,6 +2,9 @@
  * The HTTP code is adapted from the LCD Smartie Jellyfin plugin. */
 #include "jf.h"
 #include <stdarg.h>
+#define COBJMACROS
+#include <ole2.h>
+#include <olectl.h>
 
 /* ------------------------------------------------------------------ */
 /* Strings                                                             */
@@ -168,8 +171,9 @@ static HINTERNET open_req(const Cfg *c, const WCHAR *method, const char *path,
     return hr;
 }
 
-char *http_req(const Cfg *c, const WCHAR *method, const char *path,
-               const char *body, DWORD *status, char *err, size_t errsz)
+/* http_req() that also gives the length, for binary data. */
+static char *http_data(const Cfg *c, const WCHAR *method, const char *path, const char *body,
+                       size_t *outlen, DWORD *status, char *err, size_t errsz)
 {
     HINTERNET hc, hr = open_req(c, method, path, body, &hc, status, err, errsz);
     if (!hr) return NULL;
@@ -193,6 +197,7 @@ char *http_req(const Cfg *c, const WCHAR *method, const char *path,
         len += got;
     }
     buf[len] = 0;
+    *outlen = len;
     goto done;
 fail:
     free(buf);
@@ -201,6 +206,13 @@ done:
     WinHttpCloseHandle(hr);
     WinHttpCloseHandle(hc);
     return buf;
+}
+
+char *http_req(const Cfg *c, const WCHAR *method, const char *path,
+               const char *body, DWORD *status, char *err, size_t errsz)
+{
+    size_t len;
+    return http_data(c, method, path, body, &len, status, err, errsz);
 }
 
 HINTERNET http_open_stream(const Cfg *c, const char *path, HINTERNET *conn,
@@ -394,6 +406,49 @@ static void do_list(const Job *j, Result *r)
     r->ok = 1;
 }
 
+/* Decodes a JPEG with OleLoadPicture, which every Windows since XP has. */
+static HBITMAP decode_jpeg(const char *data, size_t len)
+{
+    HBITMAP out = NULL;
+    IStream *st = NULL;
+    IPicture *pic = NULL;
+    HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, len ? len : 1);
+    void *p = mem ? GlobalLock(mem) : NULL;
+    if (!p) { if (mem) GlobalFree(mem); return NULL; }
+    memcpy(p, data, len);
+    GlobalUnlock(mem);
+    if (FAILED(CreateStreamOnHGlobal(mem, TRUE, &st))) { GlobalFree(mem); return NULL; }
+    if (SUCCEEDED(OleLoadPicture(st, (LONG)len, TRUE, &IID_IPicture, (void **)&pic)) && pic) {
+        SHORT type = 0;
+        OLE_HANDLE h = 0;
+        if (SUCCEEDED(IPicture_get_Type(pic, &type)) && type == PICTYPE_BITMAP &&
+            SUCCEEDED(IPicture_get_Handle(pic, &h)) && h)      /* pic owns h: copy it */
+            out = CopyImage((HANDLE)(LONG_PTR)(int)h, IMAGE_BITMAP, 0, 0, LR_CREATEDIBSECTION);
+        IPicture_Release(pic);
+    }
+    IStream_Release(st);        /* frees mem */
+    return out;
+}
+
+/* a = album id */
+static void do_art(const Job *j, Result *r)
+{
+    Cfg c;
+    cfg_get(&c);
+    char path[256];
+    size_t len = 0;
+    fmt(path, sizeof path, "/Items/%s/Images/Primary?maxWidth=600&maxHeight=600&quality=90&format=Jpg", j->a);
+    char *data = http_data(&c, L"GET", path, NULL, &len, &r->status, r->err, sizeof r->err);
+    if (!data) {
+        if (r->status == 404) fmt(r->err, sizeof r->err, "No album art");
+        return;
+    }
+    r->art = decode_jpeg(data, len);
+    free(data);
+    if (r->art) r->ok = 1;
+    else fmt(r->err, sizeof r->err, "Cannot read the album art");
+}
+
 /* a = item id, b = PlayMethod, ticks = position, flag = kind, flag2 = paused,
    c = EventName for progress */
 static void do_report(const Job *j, Result *r)
@@ -444,6 +499,7 @@ void result_free(Result *r)
     if (!r) return;
     entlist_free(&r->ents);
     trklist_free(&r->trks);
+    if (r->art) DeleteObject(r->art);
     SecureZeroMemory(&r->cfg, sizeof r->cfg);
     free(r);
 }
@@ -451,6 +507,7 @@ void result_free(Result *r)
 static DWORD WINAPI worker(LPVOID arg)
 {
     (void)arg;
+    CoInitialize(NULL);         /* for decode_jpeg() */
     for (;;) {
         EnterCriticalSection(&g_qcs);
         Job *j = g_qhead;
@@ -463,7 +520,7 @@ static DWORD WINAPI worker(LPVOID arg)
             continue;
         }
         int stale = (j->type == JOB_ALBUMS || j->type == JOB_TRACKS ||
-                     j->type == JOB_ARTISTS) && j->gen != g_latest_gen[j->type];
+                     j->type == JOB_ARTISTS || j->type == JOB_ART) && j->gen != g_latest_gen[j->type];
         if (!stale) {
             Result *r = calloc(1, sizeof *r);
             if (r) {
@@ -472,6 +529,7 @@ static DWORD WINAPI worker(LPVOID arg)
                 r->flag = j->flag;
                 switch (j->type) {
                 case JOB_LOGIN:  do_login(j, r); break;
+                case JOB_ART:    do_art(j, r); break;
                 case JOB_REPORT: do_report(j, r); break;
                 case JOB_LOGOUT: do_logout(j, r); break;
                 default:         do_list(j, r); break;

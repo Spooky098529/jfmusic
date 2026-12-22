@@ -1,8 +1,8 @@
 /*
  * jfmusic - a small Jellyfin music player for Windows XP and later.
  *
- * Main window: artists | albums on top, tracks below, transport controls at
- * the bottom. All network work happens on the worker thread (api.c) or the
+ * Main window: artists | albums on top, tracks and album art below, transport
+ * controls at the bottom. All network work happens on the worker thread (api.c) or the
  * player's stream threads (player.c); the UI thread never blocks on them.
  */
 #include "jf.h"
@@ -14,7 +14,7 @@
 
 enum {
     ID_SEARCH = 1000, ID_SEARCHBTN, ID_ARTISTS, ID_ALBUMS, ID_TRACKS,
-    ID_PREV, ID_PLAY, ID_STOP, ID_NEXT, ID_SEEK, ID_TIME, ID_VOL, ID_VOLLBL, ID_STATUS,
+    ID_PREV, ID_PLAY, ID_STOP, ID_NEXT, ID_SEEK, ID_TIME, ID_VOL, ID_VOLLBL, ID_STATUS, ID_ART,
 };
 #define TIMER_ID 1
 #define HK_PLAY 1
@@ -26,7 +26,7 @@ enum {
 #define TRAY_ID 1
 
 static HINSTANCE g_inst;
-static HWND g_hwnd, g_search, g_searchbtn, g_lvart, g_lvalb, g_lvtrk;
+static HWND g_hwnd, g_search, g_searchbtn, g_lvart, g_lvalb, g_lvtrk, g_artbox;
 static HWND g_bprev, g_bplay, g_bstop, g_bnext, g_seek, g_time, g_vol, g_vollbl, g_status;
 static HFONT g_font, g_bold;
 static int g_dpi = 96;
@@ -37,6 +37,8 @@ static TrkList g_trk, g_q;          /* shown tracks / play queue */
 static int g_qi = -1;               /* queue index of current track */
 static char g_trk_src[40];          /* album id the track list shows */
 static int g_trk_loading, g_play_on_load;
+static HBITMAP g_cover;             /* art of the album the track list shows, or NULL */
+static WCHAR g_covermsg[256];       /* shown when there is no g_cover */
 
 static char g_cur_id[40];           /* item playing (or paused), "" if stopped */
 static char g_cur_method[16];
@@ -392,8 +394,50 @@ static void on_timer(void)
 
 static void filter_artists(void);
 
+/* Takes ownership of b. */
+static void set_cover(HBITMAP b, const char *msg)
+{
+    if (g_cover) DeleteObject(g_cover);
+    g_cover = b;
+    WCHAR *w = u2w(msg);
+    wcsncpy(g_covermsg, w ? w : L"", 255);
+    free(w);
+    InvalidateRect(g_artbox, NULL, FALSE);
+}
+
+/* The cover, as large as fits, level with the top of the track list. */
+static void draw_cover(const DRAWITEMSTRUCT *d)
+{
+    HDC dc = d->hDC;
+    RECT rc = d->rcItem;
+    BITMAP bm;
+    if (g_cover && GetObjectW(g_cover, sizeof bm, &bm) && bm.bmWidth > 0 && bm.bmHeight > 0) {
+        int w = rc.right, h = MulDiv(w, bm.bmHeight, bm.bmWidth);
+        if (h > rc.bottom) { h = rc.bottom; w = MulDiv(h, bm.bmWidth, bm.bmHeight); }
+        int x = (rc.right - w) / 2;
+        HDC mem = CreateCompatibleDC(dc);
+        HGDIOBJ old = SelectObject(mem, g_cover);
+        SetStretchBltMode(dc, HALFTONE);
+        SetBrushOrgEx(dc, 0, 0, NULL);
+        StretchBlt(dc, x, 0, w, h, mem, 0, 0, bm.bmWidth, bm.bmHeight, SRCCOPY);
+        SelectObject(mem, old);
+        DeleteDC(mem);
+        ExcludeClipRect(dc, x, 0, x + w, h);
+        FillRect(dc, &rc, GetSysColorBrush(COLOR_BTNFACE));
+    } else {
+        FillRect(dc, &rc, GetSysColorBrush(COLOR_BTNFACE));
+        SelectObject(dc, g_font);
+        SetBkMode(dc, TRANSPARENT);
+        SetTextColor(dc, GetSysColor(COLOR_GRAYTEXT));
+        DrawTextW(dc, g_covermsg, -1, &rc, DT_CENTER | DT_WORDBREAK | DT_NOPREFIX);
+    }
+}
+
 static void clear_library(void)
 {
+    InterlockedIncrement(&g_latest_gen[JOB_ART]);   /* drop art still loading */
+    set_cover(NULL, "");
+    g_trk_src[0] = 0;
     entlist_free(&g_art); filter_artists();
     entlist_free(&g_alb); set_count(g_lvalb, 0);
     trklist_free(&g_trk); set_count(g_lvtrk, 0);
@@ -466,12 +510,18 @@ static void select_album(int i)
     g_trk_loading = 1;
     status(1, L"Loading tracks...");
     push(JOB_TRACKS, g_alb.v[i].id);
+    push(JOB_ART, g_alb.v[i].id);
 }
 
 static void show_login(void);
 
 static void on_result(Result *r)
 {
+    if (r->type == JOB_ART) {
+        if (r->gen == g_latest_gen[JOB_ART]) { set_cover(r->art, r->err); r->art = NULL; }
+        result_free(r);
+        return;
+    }
     if (!r->ok && r->type != JOB_REPORT && r->type != JOB_LOGOUT) {
         if (r->gen == g_latest_gen[r->type]) {
             if (r->type == JOB_TRACKS) g_trk_loading = 0;
@@ -682,6 +732,7 @@ static void create_controls(void)
     g_lvart = make_lv(ID_ARTISTS, 0);
     g_lvalb = make_lv(ID_ALBUMS, 0);
     g_lvtrk = make_lv(ID_TRACKS, 0);
+    g_artbox = make(L"STATIC", L"", SS_OWNERDRAW, ID_ART);
     SendMessageW(g_lvart, WM_SETFONT, (WPARAM)g_font, FALSE);
     SendMessageW(g_lvalb, WM_SETFONT, (WPARAM)g_font, FALSE);
     SendMessageW(g_lvtrk, WM_SETFONT, (WPARAM)g_font, FALSE);
@@ -691,8 +742,8 @@ static void create_controls(void)
     add_col(g_lvalb, 2, L"Year", S(50), 1);
     add_col(g_lvtrk, 0, L"#", S(40), 1);
     add_col(g_lvtrk, 1, L"Title", S(250), 0);
-    add_col(g_lvtrk, 2, L"Artist", S(170), 0);
-    add_col(g_lvtrk, 3, L"Album", S(170), 0);
+    add_col(g_lvtrk, 2, L"Artist", S(130), 0);
+    add_col(g_lvtrk, 3, L"Album", S(130), 0);
     add_col(g_lvtrk, 4, L"Length", S(60), 1);
 
     g_bprev = make(L"BUTTON", L"Prev", WS_TABSTOP | BS_PUSHBUTTON, ID_PREV);
@@ -748,7 +799,9 @@ static void layout(void)
     int mid = top + (bottom - top) * 2 / 5;
     MV(g_lvart, pad, top, aw, mid - top);
     MV(g_lvalb, pad * 2 + aw, top, W - pad * 3 - aw, mid - top);
-    MV(g_lvtrk, pad, mid + pad, W - pad * 2, bottom - mid - pad);
+    int tw = (W - pad * 2) * 3 / 4;            /* tracks; the album art gets the rest */
+    MV(g_lvtrk, pad, mid + pad, tw, bottom - mid - pad);
+    MV(g_artbox, pad * 2 + tw, mid + pad, W - pad * 3 - tw, bottom - mid - pad);
 
     int x = pad, bw = S(56);
     MV(g_bprev, x, ty, bw, bh); x += bw + S(2);
@@ -763,6 +816,7 @@ static void layout(void)
     MV(g_vol, x, ty, volw, bh);
 #undef MV
     EndDeferWindowPos(dw);
+    InvalidateRect(g_artbox, NULL, FALSE);
     fill_col(g_lvart, 0, 1);
     fill_col(g_lvalb, 0, 3);
     fill_col(g_lvtrk, 1, 5);
@@ -927,6 +981,9 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         ((MINMAXINFO *)lp)->ptMinTrackSize.x = S(640);
         ((MINMAXINFO *)lp)->ptMinTrackSize.y = S(400);
         return 0;
+    case WM_DRAWITEM:
+        if (wp == ID_ART) draw_cover((DRAWITEMSTRUCT *)lp);
+        return TRUE;
     case WM_NOTIFY:
         return on_notify((NMHDR *)lp);
     case WM_COMMAND:

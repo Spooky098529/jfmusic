@@ -118,7 +118,7 @@ void trk_copy(Trk *dst, const Trk *src);
 
 enum {
     JOB_LOGIN = 1, JOB_ARTISTS, JOB_ALBUMS, JOB_TRACKS,
-    JOB_REPORT, JOB_LOGOUT, JOB_COUNT
+    JOB_ART, JOB_REPORT, JOB_LOGOUT, JOB_COUNT
 };
 enum { REP_START, REP_PROGRESS, REP_STOP };
 
@@ -137,6 +137,7 @@ typedef struct {
     char err[256];
     EntList ents;
     TrkList trks;
+    HBITMAP art;            /* JOB_ART: the cover */
     Cfg cfg;                /* JOB_LOGIN: the new settings */
     int flag;               /* copied from the job */
 } Result;
